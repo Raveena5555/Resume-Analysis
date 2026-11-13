@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Resume Analyzer</title>
+<style>
+  :root { --bg:#f5f6fa; --card:#fff; --text:#1f2430; --muted:#6b7280; --primary:#4f46e5; --line:#e5e7eb; --ok:#16a34a; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1e26; --text:#e8eaf0; --muted:#9aa3b2; --line:#2a2e3a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; }
+  h2,h3 { margin:0 0 12px; }
+  input, textarea, button { font:inherit; padding:9px 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  textarea { width:100%; min-height:140px; }
+  input[type=text], input[type=email], input[type=password] { width:100%; margin-bottom:10px; }
+  button { background:var(--primary); color:#fff; border:none; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--primary); border:1px solid var(--primary); }
+  button.danger { background:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .tabs { display:flex; gap:8px; margin-bottom:18px; }
+  .tabs button { background:var(--card); color:var(--text); border:1px solid var(--line); }
+  .tabs button.active { background:var(--primary); color:#fff; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .tag { display:inline-block; background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:2px 9px; margin:2px; font-size:12px; }
+  .tag.ok { border-color:var(--ok); color:var(--ok); } .tag.bad { border-color:var(--bad); color:var(--bad); }
+  .muted { color:var(--muted); font-size:13px; } .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; } @media (max-width:800px){ .grid2{grid-template-columns:1fr;} }
+  .score { font-weight:700; font-size:18px; }
+  .hidden { display:none; } .err { color:var(--bad); font-size:14px; min-height:18px; }
+  .scroll-x { overflow-x:auto; }
+  dl { display:grid; grid-template-columns:140px 1fr; gap:6px 10px; margin:0; } dt { color:var(--muted); }
+</style>
+</head>
+<body>
+<div id="auth-view">
+  <main style="max-width:420px">
+    <div class="card">
+      <h2 id="auth-title">HR Login</h2>
+      <input id="a-name" type="text" placeholder="Full name" class="hidden">
+      <input id="a-email" type="email" placeholder="Email">
+      <input id="a-pass" type="password" placeholder="Password (min 8 chars)">
+      <div class="err" id="auth-err"></div>
+      <div class="row"><button id="auth-btn">Login</button>
+      <button class="ghost" id="auth-toggle">Need an account? Sign up</button></div>
+    </div>
+  </main>
+</div>
+
+<div id="app-view" class="hidden">
+  <header><strong>AI Resume Analyzer</strong>
+    <div class="row"><span id="who" class="muted"></span><button class="ghost" id="logout">Logout</button></div>
+  </header>
+  <main>
+    <div class="tabs"><button id="tab-c" class="active">Candidates</button><button id="tab-j">Jobs &amp; Shortlist</button></div>
+
+    <section id="view-c">
+      <div class="card">
+        <h3>Upload resumes (PDF / DOCX)</h3>
+        <div class="row"><input type="file" id="files" multiple accept=".pdf,.docx"><button id="upload-btn">Upload &amp; Analyze</button></div>
+        <div id="upload-status" class="muted" style="margin-top:8px"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between"><h3>Candidates</h3>
+          <input id="search" type="text" placeholder="Search name / email / company / title" style="width:300px;margin:0"></div>
+        <div class="scroll-x"><table><thead><tr><th>Name</th><th>Email</th><th>Current role</th><th>Exp</th><th>Skills</th><th></th></tr></thead>
+        <tbody id="cand-body"></tbody></table></div>
+      </div>
+      <div class="card hidden" id="detail"></div>
+    </section>
+
+    <section id="view-j" class="hidden">
+      <div class="grid2">
+        <div class="card">
+          <h3>Create job</h3>
+          <input id="j-title" type="text" placeholder="Job title (e.g. Python Backend Developer)">
+          <textarea id="j-desc" placeholder="Paste the job description (min 30 chars)..."></textarea>
+          <div class="err" id="j-err"></div>
+          <button id="j-create" style="margin-top:8px">Save job</button>
+        </div>
+        <div class="card"><h3>My jobs</h3><div id="jobs"></div></div>
+      </div>
+      <div class="card hidden" id="match-card"><h3 id="match-title"></h3><div id="job-req" class="muted"></div>
+        <div class="scroll-x"><table><thead><tr><th>#</th><th>Candidate</th><th>Score</th><th>Skills</th><th>Why</th></tr></thead>
+        <tbody id="match-body"></tbody></table></div></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const API = "/api/v1";
+let token = localStorage.getItem("token"), signup = false, pollers = [];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const tags = (arr, cls="") => (arr||[]).map(s => `<span class="tag ${cls}">${esc(s)}</span>`).join("");
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers||{}) };
+  if (token) headers.Authorization = "Bearer " + token;
+  if (opts.body && !(opts.body instanceof FormData)) { headers["Content-Type"]="application/json"; opts.body = JSON.stringify(opts.body); }
+  const res = await fetch(API + path, { ...opts, headers });
+  if (res.status === 401 && token) { logout(); throw new Error("Session expired"); }
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error?.message || (Array.isArray(data.detail) ? data.detail.map(d=>d.msg).join(", ") : data.detail) || "Request failed");
+  return data;
+}
+
+// ---------- auth ----------
+$("auth-toggle").onclick = () => {
+  signup = !signup;
+  $("a-name").classList.toggle("hidden", !signup);
+  $("auth-title").textContent = signup ? "HR Sign up" : "HR Login";
+  $("auth-btn").textContent = signup ? "Create account" : "Login";
+  $("auth-toggle").textContent = signup ? "Have an account? Login" : "Need an account? Sign up";
+};
+$("auth-btn").onclick = async () => {
+  $("auth-err").textContent = "";
+  try {
+    const body = { email: $("a-email").value, password: $("a-pass").value };
+    if (signup) body.name = $("a-name").value;
+    const out = await api(signup ? "/auth/signup" : "/auth/login", { method:"POST", body });
+    token = out.access_token; localStorage.setItem("token", token); $("who").textContent = out.user.name; showApp();
+  } catch (e) { $("auth-err").textContent = e.message; }
+};
+function logout() { token = null; localStorage.removeItem("token"); pollers.forEach(clearInterval); $("app-view").classList.add("hidden"); $("auth-view").classList.remove("hidden"); }
+$("logout").onclick = logout;
+
+async function showApp() {
+  try { const me = await api("/auth/me"); $("who").textContent = me.name + " (" + me.email + ")"; } catch { return; }
+  $("auth-view").classList.add("hidden"); $("app-view").classList.remove("hidden");
+  loadCandidates(); loadJobs();
+}
+
+// ---------- tabs ----------
+$("tab-c").onclick = () => tab("c"); $("tab-j").onclick = () => tab("j");
+function tab(t) {
+  $("view-c").classList.toggle("hidden", t!=="c"); $("view-j").classList.toggle("hidden", t!=="j");
+  $("tab-c").classList.toggle("active", t==="c"); $("tab-j").classList.toggle("active", t==="j");
+}
+
+// ---------- candidates ----------
+async function loadCandidates() {
+  const q = $("search").value.trim();
+  const list = await api("/candidates" + (q ? "?search=" + encodeURIComponent(q) : ""));
+  $("cand-body").innerHTML = list.map(c => `<tr>
+    <td><b>${esc(c.full_name || "Unknown")}</b></td><td>${esc(c.email)}</td>
+    <td>${esc(c.current_title)}${c.current_company ? " @ " + esc(c.current_company) : ""}</td>
+    <td>${c.total_exp_years ?? "-"}</td><td>${tags((c.skills||[]).slice(0,8))}</td>
+    <td><button class="ghost" onclick="showCandidate(${c.id})">View</button></td></tr>`).join("")
+    || `<tr><td colspan="6" class="muted">No candidates yet. Upload resumes above.</td></tr>`;
+}
+let st; $("search").oninput = () => { clearTimeout(st); st = setTimeout(loadCandidates, 300); };
+
+$("upload-btn").onclick = async () => {
+  const files = $("files").files; if (!files.length) return;
+  const fd = new FormData(); [...files].forEach(f => fd.append("files", f));
+  $("upload-status").textContent = "Uploading...";
+  try {
+    const resumes = await api("/resumes", { method:"POST", body: fd });
+    $("upload-status").innerHTML = resumes.map(r => `<div id="rs-${r.id}">${esc(r.file_name)}: ${r.status}</div>`).join("");
+    resumes.forEach(r => pollResume(r.id, r.file_name)); $("files").value = "";
+  } catch (e) { $("upload-status").textContent = e.message; }
+};
+function pollResume(id, name) {
+  const t = setInterval(async () => {
+    try {
+      const s = await api(`/resumes/${id}/status`);
+      $("rs-" + id).textContent = `${name}: ${s.status}` + (s.error ? " - " + s.error : "");
+      if (s.status === "COMPLETED" || s.status === "FAILED") { clearInterval(t); loadCandidates(); }
+    } catch { clearInterval(t); }
+  }, 2000); pollers.push(t);
+}
+async function showCandidate(id) {
+  const c = await api("/candidates/" + id), r = c.role_requirements || {};
+  $("detail").classList.remove("hidden");
+  $("detail").innerHTML = `<div class="row" style="justify-content:space-between"><h3>${esc(c.full_name || "Unknown")}</h3>
+    <button class="danger" onclick="delCandidate(${c.id})">Delete candidate</button></div>
+    <dl><dt>Email</dt><dd>${esc(c.email)}</dd><dt>Phone</dt><dd>${esc(c.phone)}</dd>
+    <dt>Current company</dt><dd>${esc(c.current_company)}</dd><dt>Current title</dt><dd>${esc(c.current_title)}</dd>
+    <dt>Experience</dt><dd>${c.total_exp_years ?? "-"} years</dd><dt>Skills</dt><dd>${tags(c.skills)}</dd>
+    <dt>Education</dt><dd>${(c.education||[]).map(esc).join("<br>") || "-"}</dd></dl>
+    <h3 style="margin-top:16px">Projects</h3>${(c.projects||[]).map(p => `<p><b>${esc(p.name)}</b><br>${esc(p.description)}<br>${tags(p.tech_stack)}</p>`).join("") || "<p class='muted'>None detected</p>"}
+    <h3>Experience</h3>${(c.experiences||[]).map(e => `<p><b>${esc(e.title)}</b> ${e.company ? "@ " + esc(e.company) : ""} <span class="muted">${esc(e.start)} - ${esc(e.end)}</span></p>`).join("") || "<p class='muted'>None detected</p>"}
+    <h3>Current major requirements for profile: ${esc(c.suggested_role || "n/a")}</h3>
+    ${r.key_skills ? `<p>Have: ${tags(r.have,"ok")}</p><p>Missing / to learn: ${tags(r.missing,"bad")}</p><p class="muted">Coverage ${r.coverage_pct}%. ${esc(r.note)}</p>` : "<p class='muted'>Not enough skills detected to infer a role.</p>"}`;
+  $("detail").scrollIntoView({ behavior: "smooth" });
+}
+async function delCandidate(id) {
+  if (!confirm("Delete this candidate, their resume file and embeddings?")) return;
+  await api("/candidates/" + id, { method: "DELETE" }); $("detail").classList.add("hidden"); loadCandidates();
+}
+
+// ---------- jobs ----------
+$("j-create").onclick = async () => {
+  $("j-err").textContent = "";
+  try { await api("/jobs", { method:"POST", body:{ title:$("j-title").value, description:$("j-desc").value } });
+        $("j-title").value = $("j-desc").value = ""; loadJobs(); }
+  catch (e) { $("j-err").textContent = e.message; }
+};
+async function loadJobs() {
+  const jobs = await api("/jobs");
+  $("jobs").innerHTML = jobs.map(j => `<div style="margin-bottom:12px"><b>${esc(j.title)}</b>
+    <div class="muted">Min exp: ${j.min_exp}y</div>Must: ${tags(j.must_have)}<br>Nice: ${tags(j.nice_to_have)}
+    <div class="row" style="margin-top:6px"><button onclick="runShortlist(${j.id}, this)">Shortlist candidates</button>
+    <button class="ghost" onclick="showMatches(${j.id}, '${esc(j.title).replace(/'/g, "")}')">Last results</button></div></div>`).join("")
+    || "<span class='muted'>No jobs yet.</span>";
+}
+async function runShortlist(id, btn) {
+  btn.disabled = true; btn.textContent = "Analyzing...";
+  try { renderMatches(await api(`/jobs/${id}/shortlist`, { method:"POST" }), "Shortlist"); }
+  catch (e) { alert(e.message); } finally { btn.disabled = false; btn.textContent = "Shortlist candidates"; }
+}
+async function showMatches(id, title) { renderMatches(await api(`/jobs/${id}/matches`), title); }
+function renderMatches(list, title) {
+  $("match-card").classList.remove("hidden"); $("match-title").textContent = "Ranked candidates - " + title;
+  $("match-body").innerHTML = list.map((m, i) => `<tr><td>${i+1}</td>
+    <td><b>${esc(m.candidate_name || "Unknown")}</b><br><span class="muted">${esc(m.email)}</span></td>
+    <td><span class="score">${m.final_score}</span><br><span class="muted">sem ${m.semantic_score} / skill ${m.skill_score} / exp ${m.exp_score}</span></td>
+    <td>${tags(m.matched_skills,"ok")}${tags(m.missing_skills,"bad")}</td><td>${esc(m.explanation)}</td></tr>`).join("")
+    || `<tr><td colspan="5" class="muted">No results yet. Click "Shortlist candidates".</td></tr>`;
+  $("match-card").scrollIntoView({ behavior: "smooth" });
+}
+
+if (token) showApp();
+</script>
+</body>
+</html>
